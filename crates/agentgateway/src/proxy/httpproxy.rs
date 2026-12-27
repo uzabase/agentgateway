@@ -1670,6 +1670,16 @@ impl HTTPProxy {
 				.map(Arc::new);
 		}
 
+		let call_result = match call_result {
+			Ok(Err(
+				e @ ProxyError::DirectResponse {
+					reason: ProxyResponseReason::ExtProc,
+					..
+				},
+			)) => return Err(e),
+			other => other,
+		};
+
 		// If ext_proc returned an ImmediateResponse during the request body phase, it stored
 		// the response and dropped the body channel.  Return it regardless of whether the
 		// upstream call succeeded (with empty body) or failed (body parse error).
@@ -2582,6 +2592,19 @@ async fn process_llm_request(
 	})
 }
 
+async fn wait_for_immediate_response(
+	inference: Option<&http::ext_proc::InferencePoolRouter>,
+	policies: &ResponsePolicies,
+) -> Option<Response> {
+	tokio::select! {
+		biased;
+		Some(resp) = async { inference?.wait_for_immediate_response().await } => Some(resp),
+		Some(resp) = async { policies.ext_proc.as_ref()?.wait_for_immediate_response().await } => Some(resp),
+		Some(resp) = async { policies.gateway_ext_proc.as_ref()?.wait_for_immediate_response().await } => Some(resp),
+		else => None,
+	}
+}
+
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::result_large_err)]
 async fn make_backend_call(
@@ -3316,7 +3339,20 @@ async fn make_backend_call(
 			l.request_processing_duration = Some(l.request_processing_start.elapsed());
 		}
 	});
-	let resp = upstream.call(call).await;
+	let resp = tokio::select! {
+		biased;
+
+		Some(evict_resp) = wait_for_immediate_response(
+			maybe_inference.as_deref(),
+			response_policies,
+		) => {
+			Err(ProxyError::direct_response_from(
+				ProxyResponseReason::ExtProc,
+				evict_resp,
+			))
+		}
+		resp = upstream.call(call) => resp
+	};
 	if let Some(span) = span.as_deref_mut() {
 		match &resp {
 			Ok(response) => span.record_http_client_status(response.status()),
