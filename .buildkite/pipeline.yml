@@ -1,0 +1,26 @@
+agents:
+  queue: dev-k8s03-stack
+
+steps:
+  - label: ":docker: Build and push agentgateway"
+    key: build-and-push
+    command:
+      - |
+        set -euo pipefail
+        docker info --format 'CPUs={{.NCPU}} Mem={{.MemTotal}} Arch={{.Architecture}}'
+        VERSION="$${AGENTGATEWAY_VERSION:-1.8.1-eviction.1}"
+        TAG="$${AGENTGATEWAY_TAG:-v$${VERSION}}"
+        PROFILE="$${AGENTGATEWAY_PROFILE:-release}"
+        IMAGE="docker-registry.uzabase.com/robin/agentgateway:$${TAG}"
+        echo "Building $${IMAGE} (PROFILE=$${PROFILE}, VERSION=$${VERSION}, GIT_REVISION=$${BUILDKITE_COMMIT})"
+        docker buildx build \
+          --progress=plain \
+          --platform linux/amd64 \
+          --build-arg PROFILE="$${PROFILE}" \
+          --build-arg VERSION="$${VERSION}" \
+          --build-arg GIT_REVISION="$${BUILDKITE_COMMIT}" \
+          -t "$${IMAGE}" \
+          --push \
+          .
+    plugins:
+      - ssh://git@github.com/uzabase/wait-for-docker-buildkite-plugin#v1.0.0:
