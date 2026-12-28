@@ -23,4 +23,6 @@ steps:
           --push \
           .
     plugins:
+      - ssh://git@github.com/uzabase/sparse-checkout-buildkite-plugin.git#v0.6.0:
+          paths: "ui schema .cargo crates tools catalog"
       - ssh://git@github.com/uzabase/wait-for-docker-buildkite-plugin#v1.0.0:
